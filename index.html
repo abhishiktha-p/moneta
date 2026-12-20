@@ -1,0 +1,1281 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Moneta, a budget ledger</title>
+  <meta name="description"
+    content="Moneta is a personal budget tracker and money ledger styled like green-bar fan-fold computer printout paper, with tractor-feed holes and a running balance. Set a monthly spending limit per category and watch progress bars turn red when exceeded, browse month by month, type each transaction on the next line, sort by column, filter by category from a stacked strip, edit or delete lines with undo, switch light or dark, and open a receipt-style printout of the lines shown that downloads as a PDF. Amounts are in Indian rupees. Resembles a budget tracker or accounting cash book.">
+  <link rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&family=Playfair+Display:wght@500;600;700&display=swap">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <style>
+    :root {
+      box-sizing: border-box;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      color-scheme: light;
+      --bg: #c5ccc0;
+      --paper: #f6f8f1;
+      --bar: #dbe9d1;
+      --feed: #d3d9ce;
+      --ink: #18263a;
+      --muted: #5b6a64;
+      --rule: #b4c2ad;
+      --out: #b3261e;
+      --in: #1f6b3a
+    }
+
+    html {
+      scroll-padding-top: env(safe-area-inset-top, 0px);
+      background: var(--bg)
+    }
+
+    @media (prefers-color-scheme:dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg: #0b100f;
+        --paper: #141c19;
+        --bar: #1b2722;
+        --feed: #10171a;
+        --ink: #d9e8dd;
+        --muted: #89a093;
+        --rule: #2d3c35;
+        --out: #ff7a66;
+        --in: #6fd08c
+      }
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0b100f;
+      --paper: #141c19;
+      --bar: #1b2722;
+      --feed: #10171a;
+      --ink: #d9e8dd;
+      --muted: #89a093;
+      --rule: #2d3c35;
+      --out: #ff7a66;
+      --in: #6fd08c
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font: 400 13.5px/1.45 "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+      padding: 26px 10px 40px
+    }
+
+    .sheet {
+      max-width: 1060px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 38px 1fr 38px;
+      background: var(--paper);
+      box-shadow: 0 12px 34px rgba(0, 0, 0, .22)
+    }
+
+    .feed {
+      background-color: var(--feed);
+      background-image: radial-gradient(circle at center, var(--bg) 6px, transparent 7px);
+      background-size: 38px 32px;
+      background-position: 0 13px
+    }
+
+    .feed.l {
+      border-right: 2px dashed var(--rule)
+    }
+
+    .feed.r {
+      border-left: 2px dashed var(--rule)
+    }
+
+    main {
+      padding: 28px 26px 30px;
+      min-width: 0
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+      border: 0;
+      background: none
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 2px
+    }
+
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px
+    }
+
+    h1 {
+      font-family: "Playfair Display", Georgia, serif;
+      font-size: 2.7rem;
+      font-weight: 600;
+      letter-spacing: -.01em;
+      line-height: 1.05
+    }
+
+    .sub {
+      color: var(--muted);
+      margin-top: 4px;
+      max-width: 46ch
+    }
+
+    .top-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: flex-end
+    }
+
+    #theme,
+    #rcpt-btn,
+    #clear-btn,
+    #reset-limits-btn {
+      border: 1px solid var(--rule);
+      padding: 6px 10px;
+      border-radius: 3px;
+      color: var(--muted)
+    }
+
+    #rcpt-btn {
+      color: var(--ink);
+      border-color: var(--ink)
+    }
+
+    #clear-btn:hover,
+    #reset-limits-btn:hover {
+      color: var(--out);
+      border-color: var(--out)
+    }
+
+    .sum {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 44px;
+      align-items: flex-end;
+      margin: 26px 0 20px;
+      padding-bottom: 16px;
+      border-bottom: 2px solid var(--ink)
+    }
+
+    .sum span {
+      display: block;
+      color: var(--muted);
+      font-size: .8rem
+    }
+
+    .sum b {
+      font-weight: 700;
+      font-size: 1.25rem
+    }
+
+    .sum .bal b {
+      font-size: 2.9rem;
+      letter-spacing: -.04em;
+      line-height: 1
+    }
+
+    #inc {
+      color: var(--in)
+    }
+
+    #exp {
+      color: var(--out)
+    }
+
+    .bg {
+      margin: 0 0 26px
+    }
+
+    .bg-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      border-bottom: 1px solid var(--ink);
+      padding-bottom: 7px;
+      margin-bottom: 4px
+    }
+
+    .bg-head h2 {
+      font-size: 1.1rem;
+      font-weight: 700
+    }
+
+    .mnav {
+      display: flex;
+      align-items: center;
+      gap: 8px
+    }
+
+    .mnav button {
+      border: 1px solid var(--rule);
+      width: 28px;
+      height: 28px;
+      border-radius: 3px
+    }
+
+    .mnav button:hover {
+      border-color: var(--ink)
+    }
+
+    .mnav span {
+      min-width: 7.5em;
+      text-align: center
+    }
+
+    .bg-row {
+      display: grid;
+      grid-template-columns: 92px 1fr 220px 116px;
+      gap: 14px;
+      align-items: center;
+      padding: 8px 10px
+    }
+
+    .bg-row:nth-child(even) {
+      background: var(--bar)
+    }
+
+    .bg-track {
+      height: 12px;
+      background: var(--rule)
+    }
+
+    .bg-track i {
+      display: block;
+      height: 100%;
+      transition: width .5s
+    }
+
+    .bg-t em {
+      display: block;
+      font-style: normal;
+      color: var(--muted);
+      font-size: .8rem
+    }
+
+    .bg-row.near .bg-t em {
+      color: var(--ink);
+      font-weight: 700
+    }
+
+    .bg-row.over .bg-t em {
+      color: var(--out);
+      font-weight: 700
+    }
+
+    .bg-row.over .bg-track i {
+      background: var(--out) !important
+    }
+
+    .bg-in {
+      width: 100%;
+      min-width: 0;
+      background: transparent;
+      border: 0;
+      border-bottom: 1.5px solid var(--ink);
+      color: inherit;
+      font: inherit;
+      padding: 5px 2px;
+      text-align: right;
+      border-radius: 0
+    }
+
+    @media (max-width:760px) {
+      .bg-row {
+        grid-template-columns: 1fr auto;
+        grid-template-areas: "n t" "bar bar" "in in";
+        gap: 6px 10px
+      }
+
+      .bg-n {
+        grid-area: n;
+        font-weight: 700
+      }
+
+      .bg-track {
+        grid-area: bar
+      }
+
+      .bg-t {
+        grid-area: t;
+        text-align: right
+      }
+
+      .bg-in {
+        grid-area: in;
+        text-align: left
+      }
+    }
+
+    .strip {
+      display: flex;
+      height: 16px;
+      gap: 2px;
+      background: var(--rule);
+      margin-bottom: 8px
+    }
+
+    .strip button {
+      min-width: 3px;
+      transition: opacity .2s, flex .5s
+    }
+
+    .strip.f button:not(.on) {
+      opacity: .25
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 16px;
+      margin-bottom: 22px;
+      min-height: 24px
+    }
+
+    .legend button {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 0;
+      color: var(--muted)
+    }
+
+    .legend button.on {
+      color: var(--ink);
+      font-weight: 700
+    }
+
+    .legend i {
+      width: 10px;
+      height: 10px;
+      display: block
+    }
+
+    .legend .none {
+      color: var(--muted)
+    }
+
+    .tools {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 22px;
+      align-items: center;
+      margin-bottom: 10px
+    }
+
+    .tabs {
+      display: flex;
+      gap: 18px
+    }
+
+    .tabs button {
+      padding: 4px 0;
+      color: var(--muted);
+      border-bottom: 2px solid transparent
+    }
+
+    .tabs button.on {
+      color: var(--ink);
+      border-color: var(--ink);
+      font-weight: 700
+    }
+
+    #search {
+      flex: 1 1 160px;
+      max-width: 260px;
+      background: transparent;
+      border: 0;
+      border-bottom: 1px solid var(--rule);
+      color: inherit;
+      font: inherit;
+      padding: 4px 2px
+    }
+
+    #count {
+      color: var(--muted);
+      margin-left: auto
+    }
+
+    .row {
+      display: grid;
+      grid-template-columns: 100px 1fr 108px 100px 100px 112px 68px;
+      column-gap: 12px;
+      align-items: center;
+      padding: 0 10px
+    }
+
+    .head {
+      border-top: 1px solid var(--ink);
+      border-bottom: 1px solid var(--ink);
+      padding-top: 7px;
+      padding-bottom: 7px;
+      color: var(--muted);
+      font-size: .8rem
+    }
+
+    .head button {
+      text-align: inherit;
+      color: inherit;
+      padding: 0
+    }
+
+    .head button.on {
+      color: var(--ink);
+      font-weight: 700
+    }
+
+    .c-out,
+    .c-in,
+    .c-bal {
+      text-align: right
+    }
+
+    .head .c-out,
+    .head .c-in {
+      justify-self: end
+    }
+
+    .entry {
+      padding-top: 9px;
+      padding-bottom: 9px;
+      background: var(--paper);
+      border-bottom: 2px solid var(--ink);
+      position: relative
+    }
+
+    .entry.editing {
+      background: var(--bar)
+    }
+
+    .entry input,
+    .entry select {
+      width: 100%;
+      min-width: 0;
+      background: transparent;
+      border: 0;
+      border-bottom: 1.5px solid var(--ink);
+      color: inherit;
+      font: inherit;
+      padding: 6px 2px;
+      border-radius: 0
+    }
+
+    .entry input[type=number] {
+      text-align: right
+    }
+
+    .entry select option {
+      background: var(--paper);
+      color: var(--ink)
+    }
+
+    .tog {
+      display: flex;
+      border: 1.5px solid var(--ink)
+    }
+
+    .tog button {
+      flex: 1;
+      padding: 5px 0;
+      text-align: center
+    }
+
+    .tog button.on {
+      background: var(--ink);
+      color: var(--paper);
+      font-weight: 700
+    }
+
+    .add {
+      background: var(--ink);
+      color: var(--paper);
+      padding: 8px 0;
+      font-weight: 700;
+      text-align: center
+    }
+
+    .add:active {
+      transform: translateY(1px)
+    }
+
+    .x {
+      color: var(--muted);
+      text-decoration: underline;
+      font-size: .8rem
+    }
+
+    #list {
+      max-height: 430px;
+      overflow-y: auto
+    }
+
+    .d {
+      padding-top: 7px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid transparent
+    }
+
+    .d:nth-child(6n+4),
+    .d:nth-child(6n+5),
+    .d:nth-child(6n+6) {
+      background: var(--bar)
+    }
+
+    .d.flash {
+      animation: flash 1s
+    }
+
+    @keyframes flash {
+      from {
+        background: var(--ink);
+        color: var(--paper)
+      }
+    }
+
+    .c-desc {
+      overflow-wrap: anywhere
+    }
+
+    .c-date,
+    .c-cat {
+      color: var(--muted)
+    }
+
+    .d .c-out {
+      color: var(--out)
+    }
+
+    .d .c-in {
+      color: var(--in)
+    }
+
+    .c-bal.neg {
+      color: var(--out)
+    }
+
+    .m-cat {
+      display: none
+    }
+
+    .c-act {
+      display: flex;
+      justify-content: flex-end;
+      gap: 2px;
+      opacity: .55
+    }
+
+    .d:hover .c-act,
+    .c-act:focus-within {
+      opacity: 1
+    }
+
+    .c-act button {
+      padding: 2px 6px
+    }
+
+    .c-act .del:hover {
+      color: var(--out)
+    }
+
+    .empty {
+      padding: 34px 10px;
+      color: var(--muted)
+    }
+
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+      transform: translate(-50%, 140px);
+      background: var(--ink);
+      color: var(--paper);
+      padding: 10px 16px;
+      display: flex;
+      gap: 16px;
+      transition: transform .25s;
+      z-index: 5;
+      max-width: 92vw
+    }
+
+    #toast.show {
+      transform: translate(-50%, 0)
+    }
+
+    #toast button {
+      text-decoration: underline;
+      font-weight: 700
+    }
+
+    @media (max-width:760px) {
+      .sheet {
+        grid-template-columns: 14px 1fr 14px
+      }
+
+      .feed {
+        background-image: none
+      }
+
+      main {
+        padding: 20px 12px
+      }
+
+      .sum .bal b {
+        font-size: 2.3rem
+      }
+
+      .head {
+        display: flex;
+        gap: 16px;
+        padding-left: 0;
+        padding-right: 0
+      }
+
+      .head>span {
+        display: none
+      }
+
+      .d {
+        grid-template-columns: 1fr auto auto;
+        grid-template-areas: "desc amt act" "date bal act";
+        row-gap: 2px
+      }
+
+      .d .c-desc {
+        grid-area: desc
+      }
+
+      .d .c-out,
+      .d .c-in {
+        grid-area: amt
+      }
+
+      .d .c-date {
+        grid-area: date;
+        font-size: .8rem
+      }
+
+      .d .c-bal {
+        grid-area: bal;
+        font-size: .8rem;
+        color: var(--muted)
+      }
+
+      .d .c-act {
+        grid-area: act
+      }
+
+      .d .c-cat {
+        display: none
+      }
+
+      .m-cat {
+        display: block;
+        color: var(--muted);
+        font-size: .8rem
+      }
+
+      .d .c-out:empty,
+      .d .c-in:empty {
+        display: none
+      }
+
+      .entry {
+        grid-template-columns: 1fr 1fr;
+        grid-template-areas: "date cat" "desc desc" "amt tog" "add add" "x x";
+        row-gap: 10px
+      }
+
+      .entry .c-date {
+        grid-area: date
+      }
+
+      .entry .c-cat {
+        grid-area: cat
+      }
+
+      .entry .c-desc {
+        grid-area: desc
+      }
+
+      .entry .c-out {
+        grid-area: amt
+      }
+
+      .entry .c-in {
+        grid-area: tog
+      }
+
+      .entry .c-bal {
+        grid-area: add
+      }
+
+      .entry .c-act {
+        grid-area: x
+      }
+    }
+
+    @media (prefers-reduced-motion:reduce) {
+
+      *,
+      *::before,
+      *::after {
+        animation: none !important;
+        transition: none !important
+      }
+    }
+
+    #rcpt-wrap {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      background: rgba(0, 0, 0, .62);
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: calc(20px + env(safe-area-inset-top, 0px)) 12px 40px
+    }
+
+    #rcpt-wrap[hidden] {
+      display: none
+    }
+
+    .rcpt-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+      align-items: center;
+      color: #fff;
+      margin-bottom: 14px;
+      font-size: .8rem;
+      width: 300px;
+      max-width: 100%
+    }
+
+    .rcpt-bar button {
+      background: #fff;
+      color: #111;
+      padding: 6px 14px;
+      font-weight: 700;
+      border-radius: 2px;
+      flex: none
+    }
+
+    #receipt {
+      width: 300px;
+      max-width: 100%;
+      background: #fff;
+      color: #111;
+      padding: 20px 16px 34px;
+      font-family: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+      font-variant-numeric: normal;
+      font-size: 12px;
+      line-height: 1.5;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, .4);
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+      -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50%/14px 100%;
+      mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50%/14px 100%
+    }
+
+    .r-c {
+      text-align: center
+    }
+
+    .r-h {
+      font-weight: 700;
+      font-size: 17px
+    }
+
+    .r-m {
+      color: #555;
+      font-size: 11px
+    }
+
+    .r-l {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px
+    }
+
+    .r-d {
+      border-top: 1px dashed #111;
+      margin: 9px 0
+    }
+
+    .r-dd {
+      border-top: 3px double #111;
+      margin: 9px 0
+    }
+
+    .r-it {
+      margin-bottom: 7px
+    }
+
+    .r-a {
+      color: #111;
+      font-weight: 500;
+      white-space: nowrap
+    }
+
+    .r-b {
+      font-weight: 700;
+      font-size: 15px
+    }
+
+    .r-code {
+      height: 34px;
+      margin: 14px 8px 0;
+      background: repeating-linear-gradient(90deg, #111 0 2px, #fff 2px 4px, #111 4px 5px, #fff 5px 8px, #111 8px 11px, #fff 11px 12px)
+    }
+
+    @media print {
+      @page {
+        size: 80mm auto;
+        margin: 4mm
+      }
+
+      :root {
+        padding: 0
+      }
+
+      html,
+      body {
+        background: #fff !important;
+        padding: 0
+      }
+
+      .sheet,
+      #toast,
+      .rcpt-bar {
+        display: none !important
+      }
+
+      #rcpt-wrap,
+      #rcpt-wrap[hidden] {
+        display: block !important;
+        position: static;
+        background: none;
+        padding: 0;
+        overflow: visible
+      }
+
+      #receipt {
+        width: 72mm;
+        box-shadow: none;
+        margin: 0;
+        padding: 0 0 4mm;
+        -webkit-mask: none;
+        mask: none
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="sheet">
+    <div class="feed l"></div>
+    <main>
+      <div class="top">
+        <div>
+          <h1>Moneta</h1>
+          <p class="sub">A budget ledger. Set a monthly limit for each category, then log every transaction on the next
+            line. Budgets and the running balance update as you go.</p>
+        </div>
+        <div class="top-actions">
+          <button id="rcpt-btn" type="button">Receipt</button>
+          <button id="clear-btn" type="button">Clear</button>
+          <button id="reset-limits-btn" type="button">Reset limits</button>
+          <button id="theme" type="button">Dark</button>
+        </div>
+      </div>
+
+      <div class="sum">
+        <div class="bal"><span>Balance</span><b id="bal">₹0.00</b></div>
+        <div><span>Paid in</span><b id="inc">₹0.00</b></div>
+        <div><span>Paid out</span><b id="exp">₹0.00</b></div>
+        <div><span id="left-lbl">Left this month</span><b id="left">–</b></div>
+      </div>
+
+      <section class="bg" aria-label="Monthly budget">
+        <div class="bg-head">
+          <h2>Monthly budget</h2>
+          <div class="mnav"><button id="m-prev" type="button" aria-label="Previous month">&lsaquo;</button><span
+              id="m-lbl"></span><button id="m-next" type="button" aria-label="Next month">&rsaquo;</button></div>
+        </div>
+        <div id="bg-rows"></div>
+      </section>
+
+      <div class="strip" id="strip"></div>
+      <div class="legend" id="legend"></div>
+
+      <div class="tools">
+        <div class="tabs" id="tabs"><button data-f="all" class="on">All lines</button><button data-f="income">Paid
+            in</button><button data-f="expense">Paid out</button></div>
+        <input id="search" type="search" placeholder="Search descriptions" aria-label="Search descriptions">
+        <span id="count"></span>
+      </div>
+
+      <div class="row head">
+        <button class="hs" id="h-date" type="button">Date</button><span>Description</span><span>Category</span>
+        <button class="hs c-out" data-amt type="button">Paid out</button><button class="hs c-in" data-amt
+          type="button">Paid in</button><span class="c-bal">Balance</span><span></span>
+      </div>
+      <form id="entry" class="row entry" autocomplete="off">
+        <input class="c-date" id="date" type="date" required aria-label="Date">
+        <input class="c-desc" id="desc" placeholder="Next line: what was it for?" maxlength="40" required
+          aria-label="Description">
+        <select class="c-cat" id="cat" aria-label="Category"></select>
+        <input class="c-out" id="amt" type="number" step="0.01" min="0.01" max="9999999" placeholder="0.00" required
+          aria-label="Amount in rupees">
+        <div class="tog c-in" id="tog"><button type="button" data-type="expense" class="on">Out</button><button
+            type="button" data-type="income">In</button></div>
+        <button class="add c-bal" id="submit" type="submit">Add line</button>
+        <button class="x c-act" id="cancel" type="button" hidden>Cancel</button>
+      </form>
+      <div id="list"></div>
+      <p class="sub" style="margin-top:12px">Amounts in Indian rupees (₹). Click a colour above to see one category.</p>
+    </main>
+    <div class="feed r"></div>
+  </div>
+  <div id="rcpt-wrap" hidden>
+    <div class="rcpt-bar"><button id="rcpt-close" type="button">Close</button><button id="rcpt-dl" type="button"
+        hidden>Download PDF</button><button id="rcpt-print" type="button" hidden>Print</button><span id="rcpt-hint">Or
+        use Export, then PDF, to print it.</span></div>
+    <div id="receipt"></div>
+  </div>
+  <div id="toast" role="status"><span id="toast-msg"></span><button id="undo" type="button">Undo</button></div>
+
+  <script>
+    const INC = ['Salary', 'Freelance', 'Other'];
+    const EXP = { Food: '#c98a2b', Housing: '#5b6fb0', Transport: '#2f8f9d', Bills: '#b3261e', Fun: '#a4478c', Other: '#7d8a84' };
+    const catsFor = t => t === 'income' ? INC : Object.keys(EXP);
+    const money = n => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(n);
+    const num = n => new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const $ = id => document.getElementById(id);
+    const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+
+    let tx = [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem('ledger_transactions'));
+      tx = Array.isArray(parsed) ? parsed : [];
+    } catch (e) { tx = []; }
+    const save = () => { try { localStorage.setItem('ledger_transactions', JSON.stringify(tx)); } catch (e) { } };
+
+    const S = { type: 'expense', filter: 'all', catFilter: null, q: '', sort: 'new', editId: null, undo: null, flashId: null, month: today().slice(0, 7) };
+    const shown = { bal: 0, inc: 0, exp: 0, left: 0 };
+
+    let budgets = {};
+    try {
+      const parsedB = JSON.parse(localStorage.getItem('ledger_budgets'));
+      budgets = parsedB && typeof parsedB === 'object' && !Array.isArray(parsedB) ? parsedB : {};
+    } catch (e) { budgets = {}; }
+    const saveB = () => { try { localStorage.setItem('ledger_budgets', JSON.stringify(budgets)); } catch (e) { } };
+
+    const monthLabel = m => new Date(m + '-01T12:00:00').toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+    const dateOf = t => t.d || new Date(t.id).toISOString().slice(0, 10);
+    const catOf = t => catsFor(t.type).includes(t.cat) ? t.cat : 'Other';
+    const pretty = t => new Date(dateOf(t) + 'T12:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+
+    function countUp(el, key, to) {
+      const from = shown[key]; shown[key] = to;
+      const f = v => (v < 0 ? '-' : '') + money(Math.abs(v));
+      if (matchMedia('(prefers-reduced-motion:reduce)').matches || from === to) { el.textContent = f(to); return; }
+      const t0 = performance.now();
+      (function step(t) {
+        const p = Math.min(1, (t - t0) / 450), e = 1 - Math.pow(1 - p, 3);
+        el.textContent = f(from + (to - from) * e);
+        if (p < 1) requestAnimationFrame(step);
+      })(t0);
+    }
+
+    function renderBudget() {
+      const spent = {};
+      tx.forEach(t => { if (t.type === 'expense' && dateOf(t).slice(0, 7) === S.month) { const c = catOf(t); spent[c] = (spent[c] || 0) + t.amount; } });
+      $('m-lbl').textContent = monthLabel(S.month);
+      let lim = 0, used = 0;
+      $('bg-rows').innerHTML = Object.keys(EXP).map(c => {
+        const raw = budgets[c];
+        const l = typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : 0;
+        const s = spent[c] || 0;
+        if (l) { lim += l; used += s; }
+        const over = l && s > l, near = l && !over && s >= l * 0.85;
+        const pct = l ? Math.min(100, s / l * 100) : 0;
+        const st = !l ? 'No limit set' : over ? `${money(s - l)} over` : near ? `${money(l - s)} left, nearly at the limit` : `${money(l - s)} left`;
+        const valAttr = l ? ` value="${l}"` : '';
+        return `<div class="bg-row${over ? ' over' : ''}${near ? ' near' : ''}"><span class="bg-n">${c}</span><div class="bg-track"><i style="width:${pct}%;background:${EXP[c]}"></i></div><span class="bg-t"><b>${money(s)}</b> of ${l ? money(l) : 'no limit'}<em>${st}</em></span><input class="bg-in" type="number" min="0" step="100" data-lim="${c}"${valAttr} autocomplete="off" placeholder="Set limit" aria-label="Monthly limit for ${c}"></div>`;
+      }).join('');
+      if (lim) {
+        countUp($('left'), 'left', lim - used);
+        $('left').style.color = lim - used < 0 ? 'var(--out)' : 'var(--ink)';
+        $('left-lbl').textContent = 'Left in ' + monthLabel(S.month);
+      } else {
+        shown.left = 0; $('left').textContent = '–'; $('left').style.color = '';
+        $('left-lbl').textContent = 'Set limits to see what is left';
+      }
+    }
+
+    let RC = null;
+    function buildReceipt(items) {
+      const rows = [...items].sort((a, b) => dateOf(a).localeCompare(dateOf(b)) || a.id - b.id);
+      let i = 0, o = 0; rows.forEach(t => t.type === 'income' ? i += t.amount : o += t.amount);
+      let b = 0; tx.forEach(t => b += t.type === 'income' ? t.amount : -t.amount);
+      const fl = [S.filter === 'all' ? 'All lines' : S.filter === 'income' ? 'Paid in' : 'Paid out'];
+      if (S.catFilter) fl.push(S.catFilter);
+      if (S.q.trim()) fl.push('Search: ' + S.q.trim());
+      const sg = n => (n < 0 ? '-' : '') + money(Math.abs(n));
+      const when = new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      RC = { rows, i, o, b, fl: fl.join(', '), when };
+      $('receipt').innerHTML = `<div class="r-c r-h">Moneta</div><div class="r-c r-m">${when}</div><div class="r-d"></div><div class="r-m">Showing: ${esc(fl.join(', '))}</div><div class="r-d"></div>`
+        + (rows.length ? rows.map(t => `<div class="r-it"><div>${esc(t.description)}</div><div class="r-l r-m"><span>${pretty(t)}, ${catOf(t)}</span><span class="r-a">${t.type === 'income' ? '+' : '-'}${money(t.amount)}</span></div></div>`).join('') : '<div class="r-c r-m">No lines to show.</div>')
+        + `<div class="r-d"></div><div class="r-l"><span>Paid in</span><span>${money(i)}</span></div><div class="r-l"><span>Paid out</span><span>${money(o)}</span></div><div class="r-l"><span>Net of these ${rows.length} lines</span><span>${sg(i - o)}</span></div><div class="r-dd"></div><div class="r-l r-b"><span>Ledger balance</span><span>${sg(b)}</span></div><div class="r-d"></div><div class="r-c r-m">Thank you for keeping the books.</div><div class="r-code"></div>`;
+    }
+
+    function fillCats(keep) {
+      const cs = catsFor(S.type);
+      $('cat').innerHTML = cs.map(c => `<option>${c}</option>`).join('');
+      if (keep && cs.includes(keep)) $('cat').value = keep;
+    }
+
+    function setType(t, keep) {
+      S.type = t;
+      document.querySelectorAll('#tog button').forEach(b => b.classList.toggle('on', b.dataset.type === t));
+      fillCats(keep);
+    }
+
+    function render() {
+      let inc = 0, exp = 0;
+      tx.forEach(t => t.type === 'income' ? inc += t.amount : exp += t.amount);
+      const bal = inc - exp;
+      countUp($('bal'), 'bal', bal); countUp($('inc'), 'inc', inc); countUp($('exp'), 'exp', exp);
+      $('bal').style.color = bal < 0 ? 'var(--out)' : 'var(--ink)';
+      renderBudget();
+
+      const by = {};
+      tx.filter(t => t.type === 'expense').forEach(t => { const c = catOf(t); by[c] = (by[c] || 0) + t.amount; });
+      const rows = Object.entries(by).sort((a, b) => b[1] - a[1]);
+      $('strip').className = 'strip' + (S.catFilter ? ' f' : '');
+      $('strip').innerHTML = rows.map(([c, v]) => `<button type="button" data-cat="${c}" class="${S.catFilter === c ? 'on' : ''}" style="flex:${v};background:${EXP[c]}" title="${c}: ${money(v)}" aria-label="Show ${c}"></button>`).join('');
+      $('legend').innerHTML = rows.length ? rows.map(([c, v]) => `<button type="button" data-cat="${c}" class="${S.catFilter === c ? 'on' : ''}"><i style="background:${EXP[c]}"></i>${c} ${num(v)}</button>`).join('')
+        : '<span class="none">Paid-out lines will appear here by category.</span>';
+
+      const run = {}; let r = 0;
+      [...tx].sort((a, b) => dateOf(a).localeCompare(dateOf(b)) || a.id - b.id).forEach(t => { r += t.type === 'income' ? t.amount : -t.amount; run[t.id] = r; });
+
+      const q = S.q.trim().toLowerCase();
+      const items = tx.filter(t => (S.filter === 'all' || t.type === S.filter) && (!S.catFilter || (t.type === 'expense' && catOf(t) === S.catFilter)) && (!q || t.description.toLowerCase().includes(q)));
+      const by2 = {
+        new: (a, b) => dateOf(b).localeCompare(dateOf(a)) || b.id - a.id,
+        old: (a, b) => dateOf(a).localeCompare(dateOf(b)) || a.id - b.id,
+        high: (a, b) => b.amount - a.amount,
+        low: (a, b) => a.amount - b.amount
+      };
+      items.sort(by2[S.sort]);
+      $('count').textContent = `${items.length} of ${tx.length} lines`;
+      buildReceipt(items);
+      $('h-date').textContent = 'Date' + (S.sort === 'new' ? ' ▾' : S.sort === 'old' ? ' ▴' : '');
+      $('h-date').classList.toggle('on', S.sort === 'new' || S.sort === 'old');
+      document.querySelectorAll('[data-amt]').forEach(b => {
+        const base = b.classList.contains('c-out') ? 'Paid out' : 'Paid in';
+        b.textContent = base + (S.sort === 'high' ? ' ▾' : S.sort === 'low' ? ' ▴' : '');
+        b.classList.toggle('on', S.sort === 'high' || S.sort === 'low');
+      });
+
+      $('list').innerHTML = items.length ? items.map(t => {
+        const b = run[t.id];
+        return `<div class="row d${t.id === S.flashId ? ' flash' : ''}">
+      <span class="c-date">${pretty(t)}</span>
+      <span class="c-desc">${esc(t.description)}<small class="m-cat">${catOf(t)}</small></span>
+      <span class="c-cat">${catOf(t)}</span>
+      <span class="c-out">${t.type === 'expense' ? num(t.amount) : ''}</span>
+      <span class="c-in">${t.type === 'income' ? num(t.amount) : ''}</span>
+      <span class="c-bal${b < 0 ? ' neg' : ''}">${(b < 0 ? '-' : '') + num(Math.abs(b))}</span>
+      <span class="c-act"><button data-edit="${t.id}" title="Edit line" aria-label="Edit line">Edit</button><button class="del" data-del="${t.id}" title="Delete line" aria-label="Delete line">&times;</button></span></div>`;
+      }).join('') : `<div class="empty">${tx.length ? 'No lines match these filters.' : 'The ledger is empty. Type your first line above.'}</div>`;
+      S.flashId = null;
+    }
+
+    function resetForm() {
+      S.editId = null; $('entry').reset(); $('date').value = today(); setType('expense');
+      $('entry').classList.remove('editing'); $('submit').textContent = 'Add line'; $('cancel').hidden = true;
+    }
+
+    function toast(msg, fn) {
+      $('toast-msg').textContent = msg; S.undo = fn; $('undo').hidden = !fn;
+      $('toast').classList.add('show'); clearTimeout(toast.t);
+      toast.t = setTimeout(() => $('toast').classList.remove('show'), 5000);
+    }
+
+    $('entry').addEventListener('submit', e => {
+      e.preventDefault();
+      const rec = { description: $('desc').value.trim(), amount: parseFloat($('amt').value), type: S.type, cat: $('cat').value, d: $('date').value };
+      if (!rec.description || !(rec.amount > 0)) return;
+      if (S.editId) {
+        const i = tx.findIndex(t => t.id === S.editId);
+        if (i > -1) { tx[i] = { ...tx[i], ...rec }; S.flashId = S.editId; }
+        toast('Line updated');
+      } else {
+        rec.id = Date.now(); tx.unshift(rec); S.flashId = rec.id;
+        toast(`Added ${money(rec.amount)} ${rec.type === 'income' ? 'paid in' : 'paid out'}`);
+      }
+      save(); resetForm(); render(); $('desc').focus();
+    });
+
+    $('tog').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setType(b.dataset.type); });
+    $('tabs').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return; S.filter = b.dataset.f;
+      document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b)); render();
+    });
+    const pick = e => { const b = e.target.closest('[data-cat]'); if (!b) return; S.catFilter = S.catFilter === b.dataset.cat ? null : b.dataset.cat; render(); };
+    $('strip').addEventListener('click', pick); $('legend').addEventListener('click', pick);
+    $('search').addEventListener('input', e => { S.q = e.target.value; render(); });
+    $('h-date').addEventListener('click', () => { S.sort = S.sort === 'new' ? 'old' : 'new'; render(); });
+    document.querySelectorAll('[data-amt]').forEach(b => b.addEventListener('click', () => { S.sort = S.sort === 'high' ? 'low' : 'high'; render(); }));
+    $('cancel').addEventListener('click', resetForm);
+
+    function shiftMonth(delta) {
+      const [y, m] = S.month.split('-').map(Number);
+      const d = new Date(y, m - 1 + delta, 1);
+      S.month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      renderBudget();
+    }
+    $('m-prev').addEventListener('click', () => shiftMonth(-1));
+    $('m-next').addEventListener('click', () => shiftMonth(1));
+    $('bg-rows').addEventListener('change', e => {
+      const inp = e.target.closest('[data-lim]'); if (!inp) return;
+      const v = parseFloat(inp.value);
+      if (Number.isFinite(v) && v > 0) budgets[inp.dataset.lim] = v;
+      else delete budgets[inp.dataset.lim];
+      saveB(); renderBudget();
+    });
+
+    $('list').addEventListener('click', e => {
+      const del = e.target.closest('[data-del]'), ed = e.target.closest('[data-edit]');
+      if (del) {
+        const id = +del.dataset.del, i = tx.findIndex(t => t.id === id); if (i < 0) return;
+        const [removed] = tx.splice(i, 1); save(); render();
+        toast('Line deleted', () => { tx.splice(i, 0, removed); save(); render(); });
+      } else if (ed) {
+        const id = +ed.dataset.edit, t = tx.find(x => x.id === id); if (!t) return;
+        S.editId = id; setType(t.type, catOf(t));
+        $('date').value = dateOf(t); $('desc').value = t.description; $('amt').value = t.amount;
+        $('entry').classList.add('editing'); $('submit').textContent = 'Save line'; $('cancel').hidden = false;
+        $('desc').focus();
+      }
+    });
+
+    $('clear-btn').addEventListener('click', () => {
+      if (!tx.length) {
+        toast('Ledger is already empty');
+        return;
+      }
+      if (!confirm('Clear all transactions from the ledger?')) return;
+      const backup = [...tx];
+      tx = [];
+      save();
+      resetForm();
+      render();
+      toast('All lines cleared', () => {
+        tx = backup;
+        save();
+        render();
+      });
+    });
+
+    $('reset-limits-btn').addEventListener('click', () => {
+      const keys = Object.keys(budgets);
+      if (!keys.length) {
+        toast('No category limits set');
+        return;
+      }
+      if (!confirm('Reset all monthly category limits?')) return;
+      const backup = { ...budgets };
+      budgets = {};
+      saveB();
+      renderBudget();
+      toast('Limits reset', () => {
+        budgets = backup;
+        saveB();
+        renderBudget();
+      });
+    });
+
+    $('undo').addEventListener('click', () => {
+      if (typeof S.undo === 'function') { S.undo(); S.undo = null; }
+      $('toast').classList.remove('show');
+    });
+
+    const applyTheme = mode => {
+      if (mode === 'dark' || mode === 'light') document.documentElement.dataset.theme = mode;
+      else delete document.documentElement.dataset.theme;
+      const isDark = getComputedStyle(document.documentElement).colorScheme === 'dark';
+      $('theme').textContent = isDark ? 'Light' : 'Dark';
+    };
+    let themeMode = '';
+    try { themeMode = localStorage.getItem('ledger_theme') || ''; } catch (e) { }
+    applyTheme(themeMode);
+    $('theme').addEventListener('click', () => {
+      const next = getComputedStyle(document.documentElement).colorScheme === 'dark' ? 'light' : 'dark';
+      try { localStorage.setItem('ledger_theme', next); } catch (e) { }
+      applyTheme(next);
+    });
+
+    $('rcpt-btn').addEventListener('click', () => { $('rcpt-wrap').hidden = false; });
+    $('rcpt-close').addEventListener('click', () => { $('rcpt-wrap').hidden = true; });
+    $('rcpt-wrap').addEventListener('click', e => { if (e.target === $('rcpt-wrap')) $('rcpt-wrap').hidden = true; });
+
+    if (window.jspdf && window.jspdf.jsPDF) {
+      $('rcpt-dl').hidden = false;
+      $('rcpt-dl').addEventListener('click', () => {
+        if (!RC) return;
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF({ unit: 'mm', format: [80, Math.max(90, 52 + RC.rows.length * 10)] });
+        let y = 10;
+        doc.setFont('courier', 'bold').setFontSize(13).text('Moneta', 40, y, { align: 'center' }); y += 5;
+        doc.setFont('courier', 'normal').setFontSize(8).text(RC.when, 40, y, { align: 'center' }); y += 6;
+        doc.text('Showing: ' + RC.fl, 4, y, { maxWidth: 72 }); y += 8;
+        RC.rows.forEach(t => {
+          doc.text(t.description, 4, y, { maxWidth: 72 }); y += 4;
+          const sign = t.type === 'income' ? '+' : '-';
+          doc.text(`${pretty(t)}, ${catOf(t)}`, 4, y);
+          doc.text(`${sign}INR ${num(t.amount)}`, 76, y, { align: 'right' }); y += 5;
+        });
+        y += 2;
+        doc.text(`Paid in: INR ${num(RC.i)}`, 4, y); y += 4;
+        doc.text(`Paid out: INR ${num(RC.o)}`, 4, y); y += 4;
+        doc.setFont('courier', 'bold').text(`Balance: ${RC.b < 0 ? '-' : ''}INR ${num(Math.abs(RC.b))}`, 4, y);
+        doc.save(`moneta-receipt-${today()}.pdf`);
+      });
+    }
+    $('rcpt-print').hidden = false;
+    $('rcpt-print').addEventListener('click', () => window.print());
+
+    $('date').value = today();
+    fillCats();
+    render();
+  </script>
+</body>
+
+</html>
